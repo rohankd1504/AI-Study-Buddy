@@ -2,6 +2,24 @@
 
 A full-stack, security-hardened **AI learning assistant** built with the **MERN stack**, **lightweight BM25 RAG**, and a **multi-provider AI fallback router (Google Gemini + Groq)** designed to run on a **\$0/month** free-tier infrastructure.
 
+## Live Demo
+
+- **Web App (Vercel):** *(Add your live Vercel URL after deploying)*
+- **API Health Check (Render):** *(Add your live Render URL after deploying)*
+- **Repository:** [github.com/rohankd1504/AI-Study-Buddy](https://github.com/rohankd1504/AI-Study-Buddy)
+
+## Screenshots
+
+| Light Mode Dashboard & Quiz | Dark Mode & Mobile Layout |
+|---|---|
+| ![Light Mode Dashboard](docs/screenshots/dashboard-light.png) | ![Dark Mode Dashboard](docs/screenshots/dashboard-dark.png) |
+
+| PDF Upload & Citations | Login / Register |
+|---|---|
+| ![PDF Upload and RAG Citations](docs/screenshots/rag-citations.png) | ![Login Screen](docs/screenshots/login.png) |
+
+> Add your fresh deployed screenshots to `docs/screenshots/` using the filenames above (or update the paths).
+
 ## Features
 
 - **Document-Aware Chat (RAG)** — Upload PDFs, extract and chunk text with overlap, index chunks in MongoDB, and retrieve only the top relevant excerpts using pure-JavaScript **BM25 ranking** (`k1 = 1.5`, `b = 0.75`) with exact-phrase boost and broad-query representative sampling.
@@ -17,6 +35,18 @@ A full-stack, security-hardened **AI learning assistant** built with the **MERN 
   - `helmet` security headers, restricted CORS (`FRONTEND_ORIGIN`), `1mb` JSON limit, `trust proxy`
   - Configurable in-memory rate limiting for login, register, and AI messages
   - Duplicate in-flight message guard (`409 Conflict`) & sanitized error responses
+
+## Student Workflows
+
+1. **Upload Lecture Notes & Ask Questions**
+   - Upload a syllabus or chapter PDF (e.g. `Unit-4.pdf`).
+   - Ask *"What is this paper about?"* or *"Explain CUDA thread indexing"* → retrieves relevant chunks and answers with `[Unit-4.pdf, chunk N]` citations.
+2. **Instant Exam Prep & Practice Quizzes**
+   - Ask *"Make me a 10-question MCQ quiz on Unit 4"* → generates formatted multiple-choice questions grounded in the uploaded notes.
+3. **Step-by-Step Math & Programming Help**
+   - Ask formula derivations or algorithm questions → renders clean KaTeX equations, Markdown comparison tables, fenced code blocks, and time/space complexity.
+4. **Multi-Chat Organization & Cleanup**
+   - Create separate chats per subject, search chat history in real time, rename chats, or delete a chat to permanently remove its disk PDF, `File`, `Message`, and `DocumentChunk` records from MongoDB.
 
 ## Architecture
 
