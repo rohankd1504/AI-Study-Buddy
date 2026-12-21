@@ -10,15 +10,11 @@ A full-stack, security-hardened **AI learning assistant** built with the **MERN 
 
 ## Screenshots
 
-| Light Mode Dashboard & Quiz | Dark Mode & Mobile Layout |
-|---|---|
-| ![Light Mode Dashboard](docs/screenshots/dashboard-light.png) | ![Dark Mode Dashboard](docs/screenshots/dashboard-dark.png) |
-
-| PDF Upload & Citations | Login / Register |
-|---|---|
-| ![PDF Upload and RAG Citations](docs/screenshots/rag-citations.png) | ![Login Screen](docs/screenshots/login.png) |
-
-> Add your fresh deployed screenshots to `docs/screenshots/` using the filenames above (or update the paths).
+_Screenshots coming soon — planned views:_
+- Light Mode Dashboard & Generated Quiz
+- Dark Mode & Responsive Mobile Drawer
+- PDF Upload & RAG Source Citations
+- Login / Register Screen
 
 ## Features
 
