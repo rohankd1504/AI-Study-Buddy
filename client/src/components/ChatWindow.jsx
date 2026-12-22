@@ -1,4 +1,4 @@
-import { useContext, useEffect } from "react";
+import React, { useContext, useEffect } from "react";
 import { AuthContext } from "../context/AuthContext";
 import { ChatContext } from "../context/ChatContext";
 import { getMessages, getFiles } from "../services/api";
@@ -8,6 +8,20 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
+
+// Safely render literal <br> tags emitted by LLMs inside table cells
+// without enabling raw HTML (preserves XSS protection).
+const renderWithLineBreaks = (children) =>
+  React.Children.toArray(children).flatMap((child, idx) => {
+    if (typeof child !== "string") return child;
+    const parts = child.split(/<br\s*\/?>/i);
+    if (parts.length === 1) return child;
+    return parts.flatMap((part, i) =>
+      i < parts.length - 1
+        ? [part, <br key={`br-${idx}-${i}`} />]
+        : [part]
+    );
+  });
 
 function ChatWindow() {
   const { token } = useContext(AuthContext);
@@ -169,12 +183,12 @@ function ChatWindow() {
     ),
     th: ({ children }) => (
       <th className="border border-gray-300 dark:border-slate-600 px-3 py-2 text-left font-semibold whitespace-nowrap">
-        {children}
+        {renderWithLineBreaks(children)}
       </th>
     ),
     td: ({ children }) => (
       <td className="border border-gray-300 dark:border-slate-600 px-3 py-2">
-        {children}
+        {renderWithLineBreaks(children)}
       </td>
     ),
   }}
