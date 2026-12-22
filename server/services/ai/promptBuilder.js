@@ -92,7 +92,7 @@ Rules:
 - Use Markdown tables only.
 - Highlight important terms using **bold**.
 - Keep paragraphs short.
-- Never output HTML (including `<br>` tags inside tables; use semicolons or separate bullets below the table instead).
+- Never output HTML (including \`<br>\` tags inside tables; use semicolons or separate bullets below the table instead).
 - Never escape Markdown characters.
 - Never generate broken Markdown.
 
