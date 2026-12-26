@@ -1,4 +1,5 @@
 const { Resend } = require("resend");
+const nodemailer = require("nodemailer");
 
 const DEFAULT_FROM = "AI Study Buddy <onboarding@resend.dev>";
 const DEFAULT_DAILY_LIMIT = 90; // Headroom below Resend free tier (100/day, 3,000/month)
@@ -16,6 +17,23 @@ const getResendClient = () => {
     resendClient = new Resend(apiKey.trim());
   }
   return resendClient;
+};
+
+let gmailTransporter = null;
+const getGmailTransporter = () => {
+  const user = process.env.GMAIL_USER;
+  const pass = process.env.GMAIL_APP_PASSWORD;
+  if (!user || !user.trim() || !pass || !pass.trim()) return null;
+  if (!gmailTransporter) {
+    gmailTransporter = nodemailer.createTransport({
+      service: "gmail",
+      auth: {
+        user: user.trim(),
+        pass: pass.replace(/\s+/g, ""), // Gmail App Passwords are often copied with spaces
+      },
+    });
+  }
+  return gmailTransporter;
 };
 
 // Lightweight in-memory daily safety counter for free-tier quota protection
@@ -126,16 +144,39 @@ const buildEmailLayout = ({ title, greeting, bodyLines, buttonLabel, buttonUrl, 
   return { html, text };
 };
 
-const sendEmail = async ({ to, subject, html, text, emailType }) => {
-  const client = getResendClient();
-  if (!client) {
-    console.warn(`[EMAIL] skipped type=${emailType} reason=not_configured`);
+const sendViaGmail = async ({ to, subject, html, text, emailType }) => {
+  const transporter = getGmailTransporter();
+  if (!transporter) {
     return { sent: false, reason: "not_configured" };
   }
 
-  if (!checkAndReserveDailyQuota()) {
-    console.warn(`[EMAIL] skipped type=${emailType} reason=daily_limit_reached`);
-    return { sent: false, reason: "daily_limit_reached" };
+  const gmailUser = process.env.GMAIL_USER.trim();
+  const from = `AI Study Buddy <${gmailUser}>`;
+
+  try {
+    const info = await transporter.sendMail({
+      from,
+      to,
+      subject,
+      html,
+      text,
+    });
+    console.log(
+      `[EMAIL] ok provider=gmail type=${emailType} id=${info?.messageId || "sent"}`
+    );
+    return { sent: true, id: info?.messageId || null, provider: "gmail" };
+  } catch (error) {
+    console.error(
+      `[EMAIL] fail provider=gmail type=${emailType} code=${error?.code || error?.name || "smtp_error"}`
+    );
+    return { sent: false, reason: "provider_error" };
+  }
+};
+
+const sendViaResend = async ({ to, subject, html, text, emailType }) => {
+  const client = getResendClient();
+  if (!client) {
+    return { sent: false, reason: "not_configured" };
   }
 
   const from = (process.env.EMAIL_FROM || DEFAULT_FROM).trim();
@@ -154,19 +195,62 @@ const sendEmail = async ({ to, subject, html, text, emailType }) => {
         .replace(/re_[A-Za-z0-9_]+/g, "[REDACTED]")
         .slice(0, 200);
       console.error(
-        `[EMAIL] fail type=${emailType} code=${error.name || "resend_error"} status=${error.statusCode ?? "n/a"} msg="${safeMsg}"`
+        `[EMAIL] fail provider=resend type=${emailType} code=${error.name || "resend_error"} status=${error.statusCode ?? "n/a"} msg="${safeMsg}"`
       );
       return { sent: false, reason: "provider_error" };
     }
 
-    console.log(`[EMAIL] ok type=${emailType} id=${data?.id || "sent"}`);
-    return { sent: true, id: data?.id || null };
+    console.log(
+      `[EMAIL] ok provider=resend type=${emailType} id=${data?.id || "sent"}`
+    );
+    return { sent: true, id: data?.id || null, provider: "resend" };
   } catch (error) {
     console.error(
-      `[EMAIL] fail type=${emailType} code=${error?.name || "Error"}`
+      `[EMAIL] fail provider=resend type=${emailType} code=${error?.name || "Error"}`
     );
     return { sent: false, reason: "provider_error" };
   }
+};
+
+const sendEmail = async ({ to, subject, html, text, emailType }) => {
+  const hasGmail = Boolean(getGmailTransporter());
+  const hasResend = Boolean(getResendClient());
+
+  if (!hasGmail && !hasResend) {
+    console.warn(`[EMAIL] skipped type=${emailType} reason=not_configured`);
+    return { sent: false, reason: "not_configured" };
+  }
+
+  if (!checkAndReserveDailyQuota()) {
+    console.warn(`[EMAIL] skipped type=${emailType} reason=daily_limit_reached`);
+    return { sent: false, reason: "daily_limit_reached" };
+  }
+
+  const configuredFrom = (process.env.EMAIL_FROM || DEFAULT_FROM).trim();
+  const isResendSandbox = configuredFrom.includes("onboarding@resend.dev");
+  const preferredProvider = (process.env.EMAIL_PROVIDER || "").trim().toLowerCase();
+
+  // If Resend is still on onboarding@resend.dev sandbox and Gmail is configured,
+  // use Gmail SMTP first so ALL student email addresses receive emails.
+  const order =
+    preferredProvider === "gmail"
+      ? [sendViaGmail, sendViaResend]
+      : preferredProvider === "resend"
+        ? [sendViaResend, sendViaGmail]
+        : hasGmail && isResendSandbox
+          ? [sendViaGmail, sendViaResend]
+          : [sendViaResend, sendViaGmail];
+
+  let lastResult = { sent: false, reason: "not_configured" };
+  for (const sender of order) {
+    const result = await sender({ to, subject, html, text, emailType });
+    if (result.sent) return result;
+    if (result.reason !== "not_configured") {
+      lastResult = result;
+    }
+  }
+
+  return lastResult;
 };
 
 const sendVerificationEmail = async ({ to, name, token }) => {
