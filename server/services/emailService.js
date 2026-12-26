@@ -31,9 +31,81 @@ const getGmailTransporter = () => {
         user: user.trim(),
         pass: pass.replace(/\s+/g, ""), // Gmail App Passwords are often copied with spaces
       },
+      // Prevent hanging forever on hosts like Render Free that block outbound SMTP
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+      socketTimeout: 10000,
     });
   }
   return gmailTransporter;
+};
+
+const sendViaBrevo = async ({ to, subject, html, text, emailType }) => {
+  const apiKey = process.env.BREVO_API_KEY;
+  if (!apiKey || !apiKey.trim()) {
+    return { sent: false, reason: "not_configured" };
+  }
+
+  const senderEmail = (
+    process.env.BREVO_SENDER_EMAIL ||
+    process.env.GMAIL_USER ||
+    ""
+  ).trim();
+  if (!senderEmail) {
+    console.warn(`[EMAIL] skipped provider=brevo type=${emailType} reason=missing_sender`);
+    return { sent: false, reason: "not_configured" };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+
+  try {
+    const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "api-key": apiKey.trim(),
+      },
+      body: JSON.stringify({
+        sender: {
+          name: "AI Study Buddy",
+          email: senderEmail,
+        },
+        to: [{ email: to }],
+        subject,
+        htmlContent: html,
+        textContent: text,
+      }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      let msg = "";
+      try {
+        const body = await response.json();
+        msg = String(body?.message || "").slice(0, 180);
+      } catch {
+        // Ignore parse error
+      }
+      console.error(
+        `[EMAIL] fail provider=brevo type=${emailType} status=${response.status} msg="${msg}"`
+      );
+      return { sent: false, reason: "provider_error" };
+    }
+
+    const data = await response.json();
+    console.log(
+      `[EMAIL] ok provider=brevo type=${emailType} id=${data?.messageId || "sent"}`
+    );
+    return { sent: true, id: data?.messageId || null, provider: "brevo" };
+  } catch (error) {
+    console.error(
+      `[EMAIL] fail provider=brevo type=${emailType} code=${error?.name || "Error"}`
+    );
+    return { sent: false, reason: "provider_error" };
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 // Lightweight in-memory daily safety counter for free-tier quota protection
@@ -213,10 +285,13 @@ const sendViaResend = async ({ to, subject, html, text, emailType }) => {
 };
 
 const sendEmail = async ({ to, subject, html, text, emailType }) => {
+  const hasBrevo = Boolean(
+    process.env.BREVO_API_KEY && process.env.BREVO_API_KEY.trim()
+  );
   const hasGmail = Boolean(getGmailTransporter());
   const hasResend = Boolean(getResendClient());
 
-  if (!hasGmail && !hasResend) {
+  if (!hasBrevo && !hasGmail && !hasResend) {
     console.warn(`[EMAIL] skipped type=${emailType} reason=not_configured`);
     return { sent: false, reason: "not_configured" };
   }
@@ -230,16 +305,20 @@ const sendEmail = async ({ to, subject, html, text, emailType }) => {
   const isResendSandbox = configuredFrom.includes("onboarding@resend.dev");
   const preferredProvider = (process.env.EMAIL_PROVIDER || "").trim().toLowerCase();
 
-  // If Resend is still on onboarding@resend.dev sandbox and Gmail is configured,
-  // use Gmail SMTP first so ALL student email addresses receive emails.
+  // Brevo uses HTTPS (port 443) so it works on Render Free Tier where SMTP is blocked,
+  // and sends to ANY recipient after verifying a single Gmail sender address.
   const order =
-    preferredProvider === "gmail"
-      ? [sendViaGmail, sendViaResend]
-      : preferredProvider === "resend"
-        ? [sendViaResend, sendViaGmail]
-        : hasGmail && isResendSandbox
-          ? [sendViaGmail, sendViaResend]
-          : [sendViaResend, sendViaGmail];
+    preferredProvider === "brevo"
+      ? [sendViaBrevo, sendViaResend, sendViaGmail]
+      : preferredProvider === "gmail"
+        ? [sendViaGmail, sendViaBrevo, sendViaResend]
+        : preferredProvider === "resend"
+          ? [sendViaResend, sendViaBrevo, sendViaGmail]
+          : hasBrevo
+            ? [sendViaBrevo, sendViaResend, sendViaGmail]
+            : !isResendSandbox && hasResend
+              ? [sendViaResend, sendViaGmail]
+              : [sendViaGmail, sendViaResend];
 
   let lastResult = { sent: false, reason: "not_configured" };
   for (const sender of order) {
