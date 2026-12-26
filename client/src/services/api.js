@@ -25,6 +25,54 @@ export const loginUser = async (userData) => {
 
   return response.json();
 };
+
+export const verifyEmail = async (token) => {
+  const response = await fetch(`${BASE_URL}/auth/verify-email`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ token }),
+  });
+
+  return response.json();
+};
+
+export const resendVerification = async (email) => {
+  const response = await fetch(`${BASE_URL}/auth/resend-verification`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ email }),
+  });
+
+  return response.json();
+};
+
+export const forgotPassword = async (email) => {
+  const response = await fetch(`${BASE_URL}/auth/forgot-password`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ email }),
+  });
+
+  return response.json();
+};
+
+export const resetPassword = async (token, password) => {
+  const response = await fetch(`${BASE_URL}/auth/reset-password`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ token, password }),
+  });
+
+  return response.json();
+};
 export const uploadFile = async (token, chatId, file) => {
   const formData = new FormData();
 

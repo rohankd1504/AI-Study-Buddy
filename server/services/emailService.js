@@ -1,0 +1,250 @@
+const { Resend } = require("resend");
+
+const DEFAULT_FROM = "AI Study Buddy <onboarding@resend.dev>";
+const DEFAULT_DAILY_LIMIT = 90; // Headroom below Resend free tier (100/day, 3,000/month)
+
+const parsePositiveInt = (value, fallback) => {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+};
+
+let resendClient = null;
+const getResendClient = () => {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey || !apiKey.trim()) return null;
+  if (!resendClient) {
+    resendClient = new Resend(apiKey.trim());
+  }
+  return resendClient;
+};
+
+// Lightweight in-memory daily safety counter for free-tier quota protection
+const quotaState = {
+  dayKey: "",
+  count: 0,
+};
+
+const getUtcDayKey = () => new Date().toISOString().slice(0, 10);
+
+const checkAndReserveDailyQuota = () => {
+  const limit = parsePositiveInt(
+    process.env.EMAIL_DAILY_LIMIT,
+    DEFAULT_DAILY_LIMIT
+  );
+  const today = getUtcDayKey();
+
+  if (quotaState.dayKey !== today) {
+    quotaState.dayKey = today;
+    quotaState.count = 0;
+  }
+
+  if (quotaState.count >= limit) {
+    return false;
+  }
+
+  quotaState.count += 1;
+  return true;
+};
+
+const escapeHtml = (value) =>
+  String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
+const getFrontendBaseUrl = () => {
+  const configured = (process.env.FRONTEND_ORIGIN || "http://localhost:5173")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean)[0];
+
+  return (configured || "http://localhost:5173").replace(/\/+$/, "");
+};
+
+const buildEmailLayout = ({ title, greeting, bodyLines, buttonLabel, buttonUrl, footerNote }) => {
+  const safeTitle = escapeHtml(title);
+  const safeGreeting = escapeHtml(greeting);
+  const safeButtonLabel = escapeHtml(buttonLabel);
+  const safeButtonUrl = escapeHtml(buttonUrl);
+  const safeFooter = escapeHtml(footerNote);
+
+  const paragraphsHtml = bodyLines
+    .map(
+      (line) =>
+        `<p style="margin:0 0 14px;color:#334155;font-size:15px;line-height:1.6;">${escapeHtml(line)}</p>`
+    )
+    .join("");
+
+  const html = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>${safeTitle}</title>
+  </head>
+  <body style="margin:0;padding:24px;background:#f1f5f9;font-family:Inter,system-ui,-apple-system,sans-serif;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;">
+      <tr>
+        <td style="padding:24px 28px;background:linear-gradient(90deg,#2563eb,#4f46e5,#7c3aed);color:#ffffff;">
+          <h1 style="margin:0;font-size:22px;font-weight:700;">AI Study Buddy</h1>
+          <p style="margin:4px 0 0;font-size:13px;opacity:0.9;">Learn • Practice • Master</p>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:28px;">
+          <h2 style="margin:0 0 12px;color:#0f172a;font-size:20px;">${safeTitle}</h2>
+          <p style="margin:0 0 14px;color:#0f172a;font-size:15px;font-weight:600;">${safeGreeting}</p>
+          ${paragraphsHtml}
+          <div style="margin:24px 0;">
+            <a href="${safeButtonUrl}" style="display:inline-block;padding:12px 24px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:10px;font-size:15px;font-weight:600;">${safeButtonLabel}</a>
+          </div>
+          <p style="margin:0 0 8px;color:#64748b;font-size:13px;">Or copy and paste this link into your browser:</p>
+          <p style="margin:0 0 18px;word-break:break-all;color:#2563eb;font-size:13px;">${safeButtonUrl}</p>
+          <hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0;" />
+          <p style="margin:0;color:#64748b;font-size:12px;line-height:1.5;">${safeFooter}</p>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  const text = [
+    "AI Study Buddy",
+    "",
+    title,
+    "",
+    greeting,
+    ...bodyLines,
+    "",
+    `${buttonLabel}: ${buttonUrl}`,
+    "",
+    footerNote,
+  ].join("\n");
+
+  return { html, text };
+};
+
+const sendEmail = async ({ to, subject, html, text, emailType }) => {
+  const client = getResendClient();
+  if (!client) {
+    console.warn(`[EMAIL] skipped type=${emailType} reason=not_configured`);
+    return { sent: false, reason: "not_configured" };
+  }
+
+  if (!checkAndReserveDailyQuota()) {
+    console.warn(`[EMAIL] skipped type=${emailType} reason=daily_limit_reached`);
+    return { sent: false, reason: "daily_limit_reached" };
+  }
+
+  const from = (process.env.EMAIL_FROM || DEFAULT_FROM).trim();
+
+  try {
+    const { data, error } = await client.emails.send({
+      from,
+      to: [to],
+      subject,
+      html,
+      text,
+    });
+
+    if (error) {
+      console.error(
+        `[EMAIL] fail type=${emailType} code=${error.name || "resend_error"}`
+      );
+      return { sent: false, reason: "provider_error" };
+    }
+
+    console.log(`[EMAIL] ok type=${emailType} id=${data?.id || "sent"}`);
+    return { sent: true, id: data?.id || null };
+  } catch (error) {
+    console.error(
+      `[EMAIL] fail type=${emailType} code=${error?.name || "Error"}`
+    );
+    return { sent: false, reason: "provider_error" };
+  }
+};
+
+const sendVerificationEmail = async ({ to, name, token }) => {
+  const verificationUrl = `${getFrontendBaseUrl()}/verify-email?token=${encodeURIComponent(
+    token
+  )}`;
+  const { html, text } = buildEmailLayout({
+    title: "Verify your email address",
+    greeting: `Hi ${name || "there"},`,
+    bodyLines: [
+      "Welcome to AI Study Buddy! Please confirm your email address to activate your account.",
+      "This verification link expires in 24 hours.",
+    ],
+    buttonLabel: "Verify Email",
+    buttonUrl: verificationUrl,
+    footerNote:
+      "If you did not create an AI Study Buddy account, you can safely ignore this email.",
+  });
+
+  return sendEmail({
+    to,
+    subject: "Verify your AI Study Buddy email",
+    html,
+    text,
+    emailType: "verification",
+  });
+};
+
+const sendWelcomeEmail = async ({ to, name }) => {
+  const loginUrl = `${getFrontendBaseUrl()}/login`;
+  const { html, text } = buildEmailLayout({
+    title: "Your account is verified!",
+    greeting: `Welcome, ${name || "Student"}!`,
+    bodyLines: [
+      "Your email has been verified and your AI Study Buddy account is ready to use.",
+      "Upload your lecture PDFs, ask questions with cited answers, generate practice quizzes, and study smarter from any device.",
+    ],
+    buttonLabel: "Start Studying",
+    buttonUrl: loginUrl,
+    footerNote: "You received this email because you verified your AI Study Buddy account.",
+  });
+
+  return sendEmail({
+    to,
+    subject: "Welcome to AI Study Buddy!",
+    html,
+    text,
+    emailType: "welcome",
+  });
+};
+
+const sendPasswordResetEmail = async ({ to, name, token }) => {
+  const resetUrl = `${getFrontendBaseUrl()}/reset-password?token=${encodeURIComponent(
+    token
+  )}`;
+  const { html, text } = buildEmailLayout({
+    title: "Reset your password",
+    greeting: `Hi ${name || "there"},`,
+    bodyLines: [
+      "We received a request to reset the password for your AI Study Buddy account.",
+      "Click the button below to choose a new password. This link expires in 15 minutes and can only be used once.",
+    ],
+    buttonLabel: "Reset Password",
+    buttonUrl: resetUrl,
+    footerNote:
+      "If you did not request a password reset, you can safely ignore this email. Your password will remain unchanged.",
+  });
+
+  return sendEmail({
+    to,
+    subject: "Reset your AI Study Buddy password",
+    html,
+    text,
+    emailType: "password_reset",
+  });
+};
+
+module.exports = {
+  sendVerificationEmail,
+  sendWelcomeEmail,
+  sendPasswordResetEmail,
+  getFrontendBaseUrl,
+  _quotaState: quotaState,
+};

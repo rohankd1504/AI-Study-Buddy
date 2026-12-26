@@ -61,8 +61,19 @@ const aiMessageLimiter = createJsonRateLimiter({
     "You have reached your AI message limit for now. Please try again shortly.",
 });
 
+const emailLimiter = createJsonRateLimiter({
+  windowMs: parsePositiveInt(
+    process.env.EMAIL_RATE_LIMIT_WINDOW_MS,
+    15 * 60 * 1000 // 15 minutes
+  ),
+  limit: parsePositiveInt(process.env.EMAIL_RATE_LIMIT_MAX, 5),
+  message:
+    "Too many email requests. Please wait a few minutes and try again.",
+});
+
 module.exports = {
   loginLimiter,
   registerLimiter,
   aiMessageLimiter,
+  emailLimiter,
 };
