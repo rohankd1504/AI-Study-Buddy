@@ -150,8 +150,11 @@ const sendEmail = async ({ to, subject, html, text, emailType }) => {
     });
 
     if (error) {
+      const safeMsg = String(error.message || "")
+        .replace(/re_[A-Za-z0-9_]+/g, "[REDACTED]")
+        .slice(0, 200);
       console.error(
-        `[EMAIL] fail type=${emailType} code=${error.name || "resend_error"}`
+        `[EMAIL] fail type=${emailType} code=${error.name || "resend_error"} status=${error.statusCode ?? "n/a"} msg="${safeMsg}"`
       );
       return { sent: false, reason: "provider_error" };
     }
